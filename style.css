@@ -1,0 +1,202 @@
+/* Sonic Lace: page styles */
+
+:root {
+  --paper: #f6f5f1;
+  --ink: #1d1d1b;
+  --soft: #9b9a95;
+  --line: #dcdbd5;
+  --hover: #eeede8;
+  --red: #f0462a;
+  --gutter: clamp(16px, 3.6vw, 84px);
+  --font: "Schibsted Grotesk", Helvetica, Arial, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html { background: var(--paper); }
+html, body {
+  margin: 0;
+  background-color: transparent;
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 8px;
+  overflow-x: hidden;
+}
+
+/* lace curtain behind everything; fixed, so it stays put while the page scrolls */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--paper) url("assets/bg-desktop.jpg") center top / cover no-repeat;
+}
+
+/* one grid for the whole page; the columns are 37% | 13% | 13% | 37%,
+   so the title takes the middle 26% and the two panels split the width */
+.page {
+  padding: 0 var(--gutter) 16px;
+  display: grid;
+  grid-template-columns: 37fr 13fr 13fr 37fr;
+  grid-template-areas:
+    "controls title   title   tests"
+    "stage    stage   stage   stage"
+    "records  records monitor monitor";
+  column-gap: 32px;
+  align-items: start;
+}
+.controls { grid-area: controls; }
+.title    { grid-area: title; }
+.tests    { grid-area: tests; }
+.stage    { grid-area: stage; }
+.records  { grid-area: records; margin-top: 18px; min-width: 0; }
+.monitor  { grid-area: monitor; margin-top: 18px; min-width: 0; }
+/* the buttons line up with the bottom of the title */
+.controls, .title, .tests {
+  padding-top: clamp(12px, 2.4vw, 56px);
+  padding-bottom: clamp(10px, 1.6vw, 36px);
+  align-self: end;
+}
+
+/* ---------- header ---------- */
+
+.controls .row { display: flex; align-items: center; gap: 4px; }
+
+.status {
+  margin-left: 12px;
+  font-size: 8px;
+  min-height: 1.2em;
+}
+
+.title { margin: 0; display: flex; justify-content: center; }
+.title img { width: 75%; max-width: 660px; height: auto; display: block; }   /* 25% smaller on wide screens */
+.title-text { font-size: clamp(36px, 5vw, 96px); font-weight: 700; letter-spacing: 0.04em; }  /* if the artwork is missing */
+
+.tests {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.tests-label { margin-right: 6px; font-size: 8px; }
+
+/* ---------- buttons ---------- */
+
+.btn {
+  font: inherit;
+  font-size: 8px;
+  line-height: 1.2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s;
+}
+.btn:hover { border-color: #b9b8b2; background: #fbfbf9; }
+.btn:active { transform: translateY(1px); }
+
+.btn-dark { background: #111; color: #fff; border-color: #111; }
+.btn-kind:hover { filter: brightness(0.94); }
+.btn-dark:hover { background: #333; border-color: #333; }
+
+.btn .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.btn .rec { width: 6px; height: 6px; border-radius: 50%; background: var(--red); display: inline-block; }
+.btn .sq { width: 5px; height: 5px; background: var(--red); display: inline-block; }
+
+/* START: light until the microphone is on, then black. STOP: black while pressed. */
+.btn-mic.is-on,
+.btn-mic.is-pressed,
+#btn-stop:active { background: #111; color: #fff; border-color: #111; }
+
+.icon {
+  border: 0;
+  background: none;
+  color: var(--ink);
+  padding: 3px;
+  cursor: pointer;
+  line-height: 0;
+  border-radius: 3px;
+}
+.icon:hover { background: var(--hover); }
+
+/* ---------- the lace ---------- */
+
+.stage { width: 100%; }
+.stage canvas { display: block; border-radius: 0; width: 100% !important; height: auto !important; object-fit: contain; background: #050505; }
+/* on wide screens the lace runs edge to edge across the window */
+.stage { margin-left: calc(-1 * var(--gutter)); margin-right: calc(-1 * var(--gutter)); width: auto; }
+
+/* ---------- records and monitor ---------- */
+
+.section-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  margin-bottom: 8px;
+  min-height: 11px;
+}
+.section-head h2 { margin: 0; font-size: 8px; font-weight: 500; letter-spacing: 0.01em; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 8px; }
+.legend .key { display: inline-flex; align-items: center; gap: 3px; }
+.legend i { width: 7px; height: 7px; display: inline-block; }
+.hint { color: var(--soft); font-size: 8px; }
+
+.history {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: rgba(246, 245, 241, 0.55);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 8px;
+}
+.history b { font-weight: 600; }
+
+/* the same soft panel as the records list */
+#monitor {
+  display: block;
+  background: rgba(246, 245, 241, 0.55);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+/* ---------- narrow screens ---------- */
+
+@media (max-width: 999px) {
+  body::before { background-image: url("assets/bg-mobile.jpg"); }
+
+  /* phone / narrow: title, lace, then the buttons in two columns
+     (listening controls | TEST buttons), live sound, records */
+  .page {
+    grid-template-columns: 1fr 1.3fr;
+    grid-template-areas:
+      "title    title"
+      "stage    stage"
+      "controls tests"
+      "monitor  monitor"
+      "records  records";
+    column-gap: 12px;
+    padding-bottom: 24px;
+  }
+  .title { padding: 24px 0 18px; }
+  .title img { width: 100%; max-width: 880px; }
+  .stage { margin-left: 0; margin-right: 0; }
+  .stage canvas { border-radius: 6px; }
+  .controls { padding: 12px 0 0; align-self: start; }
+  .controls .row { flex-wrap: wrap; row-gap: 6px; }
+  .controls .status { margin-left: 8px; }
+  .tests { padding: 12px 0 0; align-self: start; justify-content: flex-end; row-gap: 4px; }
+  .monitor { margin-top: 32px; }
+  .records { margin-top: 32px; }
+  /* records: number, name, bar (the summary shows when the row is opened) */
+  .rec-row { grid-template-columns: 30px 96px 1fr 14px !important; }
+  .rec-sum { display: none; }
+}

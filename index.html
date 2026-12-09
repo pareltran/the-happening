@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sonic Lace</title>
+  <meta name="description" content="Sonic Lace: the passing sounds of a room, stitched live into generative lace.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/p5@2.3.4/lib/p5.min.js"></script>
+</head>
+<body>
+  <main class="page">
+
+    <div class="controls">
+        <div class="row">
+          <button id="btn-start" class="btn btn-mic" title="Start listening to the microphone">
+            <span class="rec"></span>START
+          </button>
+          <button id="btn-stop" class="btn btn-mic" title="Stop listening">
+            <span class="sq"></span>STOP
+          </button>
+          <button id="btn-reset" class="icon" title="Reset the lace" aria-label="Reset the lace">
+            <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button id="btn-save" class="icon" title="Save the lace as a PNG" aria-label="Save the lace as a PNG">
+            <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div id="status" class="status"></div>
+        </div>
+    </div>
+
+    <h1 class="title">
+        <img src="assets/sonic-lace-heading.png" alt="Sonic Lace" width="1970" height="436"
+             onerror="this.replaceWith(Object.assign(document.createElement('span'), {className: 'title-text', textContent: 'SONIC LACE'}))">
+    </h1>
+
+    <div class="tests">
+      <span class="tests-label">TEST:</span>
+      <button class="btn btn-kind" data-test="hum"><span class="label">Steady Tone</span></button>
+      <button class="btn btn-kind" data-test="clap"><span class="label">Sharp Hit</span></button>
+      <button class="btn btn-kind" data-test="whisper"><span class="label">Breath/Mumble</span></button>
+      <button class="btn btn-kind" data-test="voice"><span class="label">Vocal</span></button>
+      <button class="btn btn-kind" data-test="mix"><span class="label">Ambient</span></button>
+      <button id="btn-burst" class="btn btn-dark" title="Five quick test sounds">Burst x 5</button>
+      <button id="btn-demo" class="btn btn-dark" title="Twelve test sounds in a row">Demo x 12</button>
+    </div>
+
+    <section id="stage" class="stage" aria-label="The lace"></section>
+
+    <section class="records">
+        <div class="section-head">
+          <h2>SOUND CONTRIBUTIONS</h2>
+          <div id="legend" class="legend"></div>
+          <span class="hint">(hover a row to find its motif, click for details)</span>
+        </div>
+        <div id="history" class="history"></div>
+    </section>
+
+    <section class="monitor" id="monitor-col">
+        <div class="section-head"><h2>LIVE SOUND</h2></div>
+        <canvas id="monitor" width="800" height="260"></canvas>
+    </section>
+
+  </main>
+  <script src="sketch.js"></script>
+</body>
+</html>

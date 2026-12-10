@@ -4315,42 +4315,41 @@ function enqueue(op) {
 
 // ---------------------------------------------------------------------------
 // STITCHING ANIMATION
-// A new motif grows from its centre outwards: its threads appear first at the
-// middle and run out to the edge, with a soft, slightly uneven growing front,
-// the way lace is worked from the centre. When it reaches the edge the motif
-// is fixed into the lace.
+// A new motif is sewn: its threads run out from the centre along their own
+// paths, the way a needle would carry them, branching wherever threads meet,
+// with a bright needle point at each running end. Parts not joined to the
+// centre start where the thread nearest to them reaches. When every thread is
+// in place the motif is fixed into the lace.
+//
+// How: once the motif has been drawn on its own canvas, each of its pixels
+// gets an arrival time = the shortest distance to it ALONG the drawn threads,
+// starting from the centre (a flood fill through the thread pixels). Pixels
+// then appear in order of arrival.
 // ---------------------------------------------------------------------------
 
 const STITCH_RULES = {
   on: true,            // false = motifs appear at once, as before
-  msBase: 1400,        // duration of a small motif ...
-  msPerPx: 10,         // ... plus this much per pixel of radius
-  msMax: 3200,         // never longer than this
-  feather: 0.35,       // softness of the growing front, as a share of the radius
-  wobble: 0.12,        // how uneven the growing front is (0 = a perfect circle)
+  pxPerSecond: 110,    // how fast a thread runs along its path (on screen)
+  msMin: 1800,         // never quicker than this ...
+  msMax: 3600,         // ... or slower than this
+  jump: 1.8,           // a gap in the threads costs this many times its width
+  needles: 4,          // bright needle points shown at the running ends
   maxActive: 6         // with more motifs at once, the oldest is finished off
 };
 let stitchAnims = [];
 let captureStitch = null;
-let stitchScratch = null;   // reused canvas for masking one motif at a time
-
-function newStitchCanvas() {
-  const c = document.createElement("canvas");
-  c.width = CANVAS_W;
-  c.height = CANVAS_H;
-  return c;
-}
 
 function startStitch(patch) {
   if (!STITCH_RULES.on) return null;
   while (stitchAnims.length >= STITCH_RULES.maxActive) commitStitch(stitchAnims[0]);
-  const c = newStitchCanvas();
+  const c = document.createElement("canvas");
+  c.width = CANVAS_W;
+  c.height = CANVAS_H;
   const a = {
     canvas: c, ctx: c.getContext("2d"),
     cx: patch.cx, cy: patch.cy, r: patch.rMax + LACE_RULES.gap + 8,
-    start: null, ms: Math.min(STITCH_RULES.msMax, STITCH_RULES.msBase + STITCH_RULES.msPerPx * patch.rMax),
-    // start angle from the motif id, so the random stream is untouched
-    a0: stitchShade(patch.id * 7) * Math.PI * 2, queued: 0, done: 0, finished: false, pid: patch.id
+    queued: 0, done: 0, finished: false, pid: patch.id,
+    map: null, start: null
   };
   stitchAnims.push(a);
   return a;
@@ -4373,7 +4372,6 @@ function stitchWrap(a, op) {
       }
     }
     a.done++;
-    if (a.start === null) a.start = millis();
   };
 }
 
@@ -4382,66 +4380,150 @@ function commitStitch(a) {
   a.finished = true;
   threadCtx.drawImage(a.canvas, 0, 0);
   a.canvas.width = 1;             // free the memory
+  if (a.view) a.view.width = 1;
   stitchAnims = stitchAnims.filter(q => q !== a);
 }
 
-function easeOutGrow(t) { return 1 - Math.pow(1 - t, 1.5); }
+// Arrival time of every drawn pixel of a motif: a flood fill through the
+// thread pixels from the centre (bucket queue, 8 neighbours). Every pixel
+// also gets a fallback start based on how far it is from the centre, so
+// parts that do not touch the centre still begin in a sensible order.
+function stitchMap(a) {
+  const x0 = Math.max(0, Math.floor(a.cx - a.r));
+  const y0 = Math.max(0, Math.floor(a.cy - a.r));
+  const x1 = Math.min(CANVAS_W, Math.ceil(a.cx + a.r));
+  const y1 = Math.min(CANVAS_H, Math.ceil(a.cy + a.r));
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (w <= 0 || h <= 0) return null;
+  const img = a.ctx.getImageData(x0, y0, w, h);
+  const px = img.data;
+  const N = w * h;
+  const BIG = 1e9;
+  const dist = new Int32Array(N).fill(BIG);
+  const ink = new Uint8Array(N);
+  let maxD = 0;
+  let inked = 0;
+  for (let i = 0; i < N; i++) if (px[i * 4 + 3] > 12) {
+    ink[i] = 1;
+    inked++;
+  }
+  if (!inked) return null;
+  // fallback starts: distance from the centre x jump cost (half-pixel units)
+  const buckets = new Map();
+  const push = (i, d) => {
+    if (d >= dist[i]) return;
+    dist[i] = d;
+    let b = buckets.get(d);
+    if (!b) buckets.set(d, (b = []));
+    b.push(i);
+    if (d > maxD) maxD = d;
+  };
+  for (let i = 0; i < N; i++) if (ink[i]) {
+    const x = (i % w) + x0 - a.cx;
+    const y = Math.floor(i / w) + y0 - a.cy;
+    push(i, Math.round(Math.hypot(x, y) * STITCH_RULES.jump * 2));   // half-pixels
+  }
+  // flood along the threads
+  const off = [-1, 1, -w, w, -w - 1, -w + 1, w - 1, w + 1];
+  const cost = [2, 2, 2, 2, 3, 3, 3, 3];   // in half-pixels, diagonal ~1.4
+  // process buckets in order (keys added while running are merged in)
+  let d = 0;
+  const top = () => maxD;
+  for (d = 0; d <= top(); d++) {
+    const b = buckets.get(d);
+    if (!b) continue;
+    for (let k = 0; k < b.length; k++) {
+      const i = b[k];
+      if (dist[i] !== d) continue;
+      const x = i % w;
+      for (let q = 0; q < 8; q++) {
+        const j = i + off[q];
+        if (j < 0 || j >= N) continue;
+        const xj = j % w;
+        if (Math.abs(xj - x) > 1 || !ink[j]) continue;
+        push(j, d + cost[q]);
+      }
+    }
+    buckets.delete(d);
+  }
+  // order the pixels by arrival (counting sort)
+  let realMax = 0;
+  for (let i = 0; i < N; i++) if (ink[i] && dist[i] > realMax) realMax = dist[i];
+  const count = new Int32Array(realMax + 2);
+  for (let i = 0; i < N; i++) if (ink[i]) count[dist[i] + 1]++;
+  for (let k = 1; k < count.length; k++) count[k] += count[k - 1];
+  const order = new Int32Array(inked);
+  const pos = count.slice();
+  for (let i = 0; i < N; i++) if (ink[i]) order[pos[dist[i]]++] = i;
+  // the picture to reveal into
+  const view = document.createElement("canvas");
+  view.width = w;
+  view.height = h;
+  const vctx = view.getContext("2d");
+  const out = vctx.createImageData(w, h);
+  return { x0, y0, w, h, src: px, dist, order, maxD: realMax, shown: 0, view, vctx, out };
+}
 
-// Draw every motif still growing, faded out beyond its growing front.
+// Draw every motif still being sewn, up to the threads that have arrived.
 function drawStitching() {
   if (!stitchAnims.length) return;
-  if (!stitchScratch || stitchScratch.width !== CANVAS_W || stitchScratch.height !== CANVAS_H) {
-    stitchScratch = newStitchCanvas();
-  }
-  const sc = stitchScratch.getContext("2d");
+  const ctx = drawingContext;
   const now = millis();
   for (const a of stitchAnims.slice()) {
     if (a.queued === 0) {
       commitStitch(a);
       continue;
     }
-    if (a.start === null) continue;
+    if (a.done < a.queued) continue;            // still being drawn off screen
+    if (!a.map) {
+      a.map = stitchMap(a);
+      if (!a.map) {
+        commitStitch(a);
+        continue;
+      }
+      a.view = a.map.view;
+      // half-pixel units -> on-screen pixels per second
+      const lengthPx = a.map.maxD / 2 / UI_SCALE;
+      a.ms = clampv(1000 * lengthPx / STITCH_RULES.pxPerSecond, STITCH_RULES.msMin, STITCH_RULES.msMax);
+      a.start = now;
+    }
+    const m = a.map;
     const p = clamp01((now - a.start) / a.ms);
-    if (p >= 1 && a.done >= a.queued) {
-      commitStitch(a);
-      continue;
+    const reach = p * m.maxD;
+    // reveal the newly arrived pixels
+    const out = m.out.data;
+    const src = m.src;
+    let k = m.shown;
+    while (k < m.order.length && m.dist[m.order[k]] <= reach) {
+      const i = m.order[k] * 4;
+      out[i] = src[i];
+      out[i + 1] = src[i + 1];
+      out[i + 2] = src[i + 2];
+      out[i + 3] = src[i + 3];
+      k++;
     }
-    const feather = a.r * STITCH_RULES.feather;
-    const front = easeOutGrow(p) * (a.r + feather);   // radius of the growing front
-    // work only inside the motif's box
-    const x0 = Math.max(0, Math.floor(a.cx - a.r - 4));
-    const y0 = Math.max(0, Math.floor(a.cy - a.r - 4));
-    const x1 = Math.min(CANVAS_W, Math.ceil(a.cx + a.r + 4));
-    const y1 = Math.min(CANVAS_H, Math.ceil(a.cy + a.r + 4));
-    const w = x1 - x0;
-    const h = y1 - y0;
-    if (w <= 0 || h <= 0) continue;
+    const fresh = m.order.slice(Math.max(m.shown, k - 400), k);
+    m.shown = k;
+    m.vctx.putImageData(m.out, 0, 0);
+    ctx.drawImage(m.view, m.x0, m.y0);
 
-    sc.globalCompositeOperation = "source-over";
-    sc.clearRect(x0, y0, w, h);
-    sc.drawImage(a.canvas, x0, y0, w, h, x0, y0, w, h);
-    // keep only what lies inside the uneven growing front, fading at its edge
-    sc.globalCompositeOperation = "destination-in";
-    const g = sc.createRadialGradient(a.cx, a.cy, Math.max(0, front - feather), a.cx, a.cy, Math.max(1, front));
-    g.addColorStop(0, "rgba(0,0,0,1)");
-    g.addColorStop(1, "rgba(0,0,0,0)");
-    sc.fillStyle = g;
-    sc.beginPath();
-    const steps = 48;
-    for (let i = 0; i <= steps; i++) {
-      const th = (i / steps) * Math.PI * 2;
-      const wob = 1 + STITCH_RULES.wobble * (0.6 * Math.sin(3 * th + a.a0) + 0.4 * Math.sin(5 * th - 2 * a.a0 + p * 3));
-      const rr = front * wob + 2;
-      const x = a.cx + Math.cos(th) * rr;
-      const y = a.cy + Math.sin(th) * rr;
-      if (i) sc.lineTo(x, y);
-      else sc.moveTo(x, y);
+    // needle points at the running ends (the newest pixels, spread apart)
+    if (p < 1 && fresh.length) {
+      ctx.save();
+      ctx.fillStyle = "rgba(255,255,255,0.95)";
+      const step = Math.max(1, Math.floor(fresh.length / STITCH_RULES.needles));
+      for (let q = fresh.length - 1; q >= 0; q -= step) {
+        const i = fresh[q];
+        const x = m.x0 + (i % m.w);
+        const y = m.y0 + Math.floor(i / m.w);
+        ctx.beginPath();
+        ctx.arc(x, y, 1.6 * UI_SCALE, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
-    sc.closePath();
-    sc.fill();
-    // what lies outside the uneven shape is cleared too
-    sc.globalCompositeOperation = "source-over";
-    drawingContext.drawImage(stitchScratch, x0, y0, w, h, x0, y0, w, h);
+    if (p >= 1) commitStitch(a);
   }
 }
 

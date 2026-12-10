@@ -24,6 +24,8 @@ Open the live page (GitHub Pages), press **START** and allow the microphone. No 
 
 Each sound is measured live (loudness, pitch, brightness, noisiness, rhythm, layering), scored against the five kinds, and built from the strongest one. The mix of the others shapes size, spacing and thread weight.
 
+**Stitching animation.** Each new motif is worked like crochet: in rounds from its centre outwards, each round sweeping once around behind a bright needle point, before it is fixed into the lace (`STITCH_RULES` in `sketch.js`; set `on: false` to show motifs at once).
+
 **Randomness** — how far the lace's rules bend — comes from the sound itself: how busy the room is (many sounds close together) and how layered each sound is (extra voices or notes, pitched and noisy at once).
 
 ## The page

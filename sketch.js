@@ -32,6 +32,9 @@
     sustained high texture -> Ambient; talking over the music -> Vocal
     (speechClues / SPEECH_RULES).
 
+  STITCHING: each new motif is revealed in rounds from its centre outwards,
+  behind a moving needle point, then fixed into the lace (STITCH_RULES).
+
   RANDOMNESS (how far the rules bend) comes from the sound:
     busyness  how many sounds arrived in the last ~15 s
     layers    re-attacks, extra voices / notes, pitched + noisy at once
@@ -401,6 +404,7 @@ function draw() {
 
   drawingContext.drawImage(underCanvas, 0, 0);
   drawingContext.drawImage(threadCanvas, 0, 0);
+  drawStitching();
   drawingContext.drawImage(overCanvas, 0, 0);
 
   drawHoverOutline();
@@ -4236,7 +4240,12 @@ function generateLace(c) {
     insertCord(patch);
   }
   for (const f of fans) occupyFan(f, patch);
-  queuePatchDrawing(patch, el, bars, fans, picots, P);
+  captureStitch = startStitch(patch);
+  try {
+    queuePatchDrawing(patch, el, bars, fans, picots, P);
+  } finally {
+    captureStitch = null;
+  }
 
   const wanderers = buildWanderers(patch, P, c);
   queueWandererDrawing(wanderers, P);
@@ -4298,8 +4307,135 @@ function generateLace(c) {
 // ---------------------------------------------------------------------------
 
 function enqueue(op) {
-  drawQueue.push(op);
+  // while a motif is being queued, its steps draw onto that motif's own
+  // canvas, which is then revealed round by round (see STITCH_RULES)
+  drawQueue.push(captureStitch ? stitchWrap(captureStitch, op) : op);
   drawLog.push(op);     // kept, so the whole piece can be redrawn larger for Save PNG
+}
+
+// ---------------------------------------------------------------------------
+// STITCHING ANIMATION
+// A new motif is not shown all at once: it is worked like crochet, in rounds
+// from its centre outwards, each round sweeping once around, with a bright
+// "needle" point and its thread at the working edge. When the last round is
+// done the motif is fixed into the lace.
+// ---------------------------------------------------------------------------
+
+const STITCH_RULES = {
+  on: true,            // false = motifs appear at once, as before
+  rounds: 6,           // rounds worked from the centre to the edge
+  msBase: 1100,        // duration of a small motif ...
+  msPerPx: 9,          // ... plus this much per pixel of radius
+  msMax: 2800,         // never longer than this
+  maxActive: 6         // with more motifs at once, the oldest is finished off
+};
+let stitchAnims = [];
+let captureStitch = null;
+
+function newStitchCanvas() {
+  const c = document.createElement("canvas");
+  c.width = CANVAS_W;
+  c.height = CANVAS_H;
+  return c;
+}
+
+function startStitch(patch) {
+  if (!STITCH_RULES.on) return null;
+  while (stitchAnims.length >= STITCH_RULES.maxActive) commitStitch(stitchAnims[0]);
+  const c = newStitchCanvas();
+  const a = {
+    canvas: c, ctx: c.getContext("2d"),
+    cx: patch.cx, cy: patch.cy, r: patch.rMax + LACE_RULES.gap + 8,
+    start: null, ms: Math.min(STITCH_RULES.msMax, STITCH_RULES.msBase + STITCH_RULES.msPerPx * patch.rMax),
+    // start angle from the motif id, so the random stream is untouched
+    a0: stitchShade(patch.id * 7) * Math.PI * 2, queued: 0, done: 0, finished: false, pid: patch.id
+  };
+  stitchAnims.push(a);
+  return a;
+}
+
+function stitchWrap(a, op) {
+  a.queued++;
+  return () => {
+    if (a.finished) {
+      op();                       // already fixed into the lace: draw straight in
+    } else {
+      const keep = [underCtx, threadCtx, overCtx];
+      underCtx = threadCtx = overCtx = a.ctx;
+      try {
+        op();
+      } finally {
+        underCtx = keep[0];
+        threadCtx = keep[1];
+        overCtx = keep[2];
+      }
+    }
+    a.done++;
+    if (a.start === null) a.start = millis();
+  };
+}
+
+function commitStitch(a) {
+  if (a.finished) return;
+  a.finished = true;
+  threadCtx.drawImage(a.canvas, 0, 0);
+  a.canvas.width = 1;             // free the memory
+  stitchAnims = stitchAnims.filter(q => q !== a);
+}
+
+function easeInOut(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+
+// Draw every motif still being worked, revealed up to its current stitch.
+function drawStitching() {
+  const ctx = drawingContext;
+  for (const a of stitchAnims.slice()) {
+    if (a.queued === 0) {
+      commitStitch(a);
+      continue;
+    }
+    if (a.start === null) continue;
+    const p = clamp01((millis() - a.start) / a.ms);
+    if (p >= 1 && a.done >= a.queued) {
+      commitStitch(a);
+      continue;
+    }
+    const pe = easeInOut(p);
+    const R = STITCH_RULES.rounds;
+    const k = Math.min(R - 1, Math.floor(pe * R));
+    const frac = pe * R - k;
+    const r0 = a.r * k / R;
+    const r1 = a.r * (k + 1) / R;
+    const ang = a.a0 + frac * Math.PI * 2;
+
+    ctx.save();
+    ctx.beginPath();
+    if (r0 > 0) ctx.arc(a.cx, a.cy, r0, 0, Math.PI * 2);       // the rounds already worked
+    ctx.moveTo(a.cx, a.cy);
+    ctx.arc(a.cx, a.cy, r1, a.a0, ang);                        // the round being worked
+    ctx.closePath();
+    ctx.clip();
+    ctx.drawImage(a.canvas, 0, 0);
+    ctx.restore();
+
+    // the needle and its working thread
+    const nx = a.cx + Math.cos(ang) * (r0 + r1) / 2;
+    const ny = a.cy + Math.sin(ang) * (r0 + r1) / 2;
+    const ux = Math.cos(ang + Math.PI / 2);
+    const uy = Math.sin(ang + Math.PI / 2);
+    const len = 10 * UI_SCALE;
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,255,255,0.8)";
+    ctx.lineWidth = 1.2 * UI_SCALE;
+    ctx.beginPath();
+    ctx.moveTo(nx - ux * len, ny - uy * len);
+    ctx.quadraticCurveTo(nx + uy * len * 0.4, ny - ux * len * 0.4, nx + ux * len * 0.3, ny + uy * len * 0.3);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.95)";
+    ctx.beginPath();
+    ctx.arc(nx, ny, 1.8 * UI_SCALE, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 }
 
 function processDrawQueue() {
@@ -4997,6 +5133,9 @@ function addHistoryCard(c) {
 // ---------------------------------------------------------------------------
 
 function resetLaceState() {
+  for (const a of stitchAnims) a.canvas.width = 1;
+  stitchAnims = [];
+  captureStitch = null;
   patches = [];
   patchParent = [];
   cordHash = new Map();

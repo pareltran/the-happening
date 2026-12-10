@@ -32,8 +32,8 @@
     sustained high texture -> Ambient; talking over the music -> Vocal
     (speechClues / SPEECH_RULES).
 
-  STITCHING: each new motif is revealed in rounds from its centre outwards,
-  behind a moving needle point, then fixed into the lace (STITCH_RULES).
+  STITCHING: each new motif grows from its centre outwards, its threads
+  running out to the edge behind a soft, uneven front (STITCH_RULES).
 
   RANDOMNESS (how far the rules bend) comes from the sound:
     busyness  how many sounds arrived in the last ~15 s
@@ -4315,22 +4315,24 @@ function enqueue(op) {
 
 // ---------------------------------------------------------------------------
 // STITCHING ANIMATION
-// A new motif is not shown all at once: it is worked like crochet, in rounds
-// from its centre outwards, each round sweeping once around, with a bright
-// "needle" point and its thread at the working edge. When the last round is
-// done the motif is fixed into the lace.
+// A new motif grows from its centre outwards: its threads appear first at the
+// middle and run out to the edge, with a soft, slightly uneven growing front,
+// the way lace is worked from the centre. When it reaches the edge the motif
+// is fixed into the lace.
 // ---------------------------------------------------------------------------
 
 const STITCH_RULES = {
   on: true,            // false = motifs appear at once, as before
-  rounds: 6,           // rounds worked from the centre to the edge
-  msBase: 1100,        // duration of a small motif ...
-  msPerPx: 9,          // ... plus this much per pixel of radius
-  msMax: 2800,         // never longer than this
+  msBase: 1400,        // duration of a small motif ...
+  msPerPx: 10,         // ... plus this much per pixel of radius
+  msMax: 3200,         // never longer than this
+  feather: 0.35,       // softness of the growing front, as a share of the radius
+  wobble: 0.12,        // how uneven the growing front is (0 = a perfect circle)
   maxActive: 6         // with more motifs at once, the oldest is finished off
 };
 let stitchAnims = [];
 let captureStitch = null;
+let stitchScratch = null;   // reused canvas for masking one motif at a time
 
 function newStitchCanvas() {
   const c = document.createElement("canvas");
@@ -4383,58 +4385,63 @@ function commitStitch(a) {
   stitchAnims = stitchAnims.filter(q => q !== a);
 }
 
-function easeInOut(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+function easeOutGrow(t) { return 1 - Math.pow(1 - t, 1.5); }
 
-// Draw every motif still being worked, revealed up to its current stitch.
+// Draw every motif still growing, faded out beyond its growing front.
 function drawStitching() {
-  const ctx = drawingContext;
+  if (!stitchAnims.length) return;
+  if (!stitchScratch || stitchScratch.width !== CANVAS_W || stitchScratch.height !== CANVAS_H) {
+    stitchScratch = newStitchCanvas();
+  }
+  const sc = stitchScratch.getContext("2d");
+  const now = millis();
   for (const a of stitchAnims.slice()) {
     if (a.queued === 0) {
       commitStitch(a);
       continue;
     }
     if (a.start === null) continue;
-    const p = clamp01((millis() - a.start) / a.ms);
+    const p = clamp01((now - a.start) / a.ms);
     if (p >= 1 && a.done >= a.queued) {
       commitStitch(a);
       continue;
     }
-    const pe = easeInOut(p);
-    const R = STITCH_RULES.rounds;
-    const k = Math.min(R - 1, Math.floor(pe * R));
-    const frac = pe * R - k;
-    const r0 = a.r * k / R;
-    const r1 = a.r * (k + 1) / R;
-    const ang = a.a0 + frac * Math.PI * 2;
+    const feather = a.r * STITCH_RULES.feather;
+    const front = easeOutGrow(p) * (a.r + feather);   // radius of the growing front
+    // work only inside the motif's box
+    const x0 = Math.max(0, Math.floor(a.cx - a.r - 4));
+    const y0 = Math.max(0, Math.floor(a.cy - a.r - 4));
+    const x1 = Math.min(CANVAS_W, Math.ceil(a.cx + a.r + 4));
+    const y1 = Math.min(CANVAS_H, Math.ceil(a.cy + a.r + 4));
+    const w = x1 - x0;
+    const h = y1 - y0;
+    if (w <= 0 || h <= 0) continue;
 
-    ctx.save();
-    ctx.beginPath();
-    if (r0 > 0) ctx.arc(a.cx, a.cy, r0, 0, Math.PI * 2);       // the rounds already worked
-    ctx.moveTo(a.cx, a.cy);
-    ctx.arc(a.cx, a.cy, r1, a.a0, ang);                        // the round being worked
-    ctx.closePath();
-    ctx.clip();
-    ctx.drawImage(a.canvas, 0, 0);
-    ctx.restore();
-
-    // the needle and its working thread
-    const nx = a.cx + Math.cos(ang) * (r0 + r1) / 2;
-    const ny = a.cy + Math.sin(ang) * (r0 + r1) / 2;
-    const ux = Math.cos(ang + Math.PI / 2);
-    const uy = Math.sin(ang + Math.PI / 2);
-    const len = 10 * UI_SCALE;
-    ctx.save();
-    ctx.strokeStyle = "rgba(255,255,255,0.8)";
-    ctx.lineWidth = 1.2 * UI_SCALE;
-    ctx.beginPath();
-    ctx.moveTo(nx - ux * len, ny - uy * len);
-    ctx.quadraticCurveTo(nx + uy * len * 0.4, ny - ux * len * 0.4, nx + ux * len * 0.3, ny + uy * len * 0.3);
-    ctx.stroke();
-    ctx.fillStyle = "rgba(255,255,255,0.95)";
-    ctx.beginPath();
-    ctx.arc(nx, ny, 1.8 * UI_SCALE, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    sc.globalCompositeOperation = "source-over";
+    sc.clearRect(x0, y0, w, h);
+    sc.drawImage(a.canvas, x0, y0, w, h, x0, y0, w, h);
+    // keep only what lies inside the uneven growing front, fading at its edge
+    sc.globalCompositeOperation = "destination-in";
+    const g = sc.createRadialGradient(a.cx, a.cy, Math.max(0, front - feather), a.cx, a.cy, Math.max(1, front));
+    g.addColorStop(0, "rgba(0,0,0,1)");
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    sc.fillStyle = g;
+    sc.beginPath();
+    const steps = 48;
+    for (let i = 0; i <= steps; i++) {
+      const th = (i / steps) * Math.PI * 2;
+      const wob = 1 + STITCH_RULES.wobble * (0.6 * Math.sin(3 * th + a.a0) + 0.4 * Math.sin(5 * th - 2 * a.a0 + p * 3));
+      const rr = front * wob + 2;
+      const x = a.cx + Math.cos(th) * rr;
+      const y = a.cy + Math.sin(th) * rr;
+      if (i) sc.lineTo(x, y);
+      else sc.moveTo(x, y);
+    }
+    sc.closePath();
+    sc.fill();
+    // what lies outside the uneven shape is cleared too
+    sc.globalCompositeOperation = "source-over";
+    drawingContext.drawImage(stitchScratch, x0, y0, w, h, x0, y0, w, h);
   }
 }
 

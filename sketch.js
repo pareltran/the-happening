@@ -403,9 +403,11 @@ function draw() {
   if (saveJob) stepSaveJob();
 
   drawingContext.drawImage(underCanvas, 0, 0);
+  drawStitching(0);
   drawingContext.drawImage(threadCanvas, 0, 0);
-  drawStitching();
+  drawStitching(1);
   drawingContext.drawImage(overCanvas, 0, 0);
+  drawStitching(2);
 
   drawHoverOutline();
   drawLiveIndicator();
@@ -4240,7 +4242,8 @@ function generateLace(c) {
     insertCord(patch);
   }
   for (const f of fans) occupyFan(f, patch);
-  captureStitch = startStitch(patch);
+  const stitch = startStitch(patch);
+  captureStitch = stitch;
   try {
     queuePatchDrawing(patch, el, bars, fans, picots, P);
   } finally {
@@ -4248,9 +4251,17 @@ function generateLace(c) {
   }
 
   const wanderers = buildWanderers(patch, P, c);
-  queueWandererDrawing(wanderers, P);
-  const rungs = findRungs(addThreadPoints(wanderers));
-  queueRungDrawing(rungs, P);
+  // the motif's wandering threads (and the rungs between them) are sewn with it
+  stitchGrow(stitch, wanderers);
+  captureStitch = stitch;
+  let rungs;
+  try {
+    queueWandererDrawing(wanderers, P);
+    rungs = findRungs(addThreadPoints(wanderers));
+    queueRungDrawing(rungs, P);
+  } finally {
+    captureStitch = null;
+  }
   // earlier whisper rings that were waiting may now have something to tie to
   retryTethers();
   if (el.loopFan) {
@@ -4321,6 +4332,9 @@ function enqueue(op) {
 // centre start where the thread nearest to them reaches. When every thread is
 // in place the motif is fixed into the lace.
 //
+// The motif's wandering threads and their rungs are sewn with it, running on
+// from the motif out to wherever they wander.
+//
 // How: once the motif has been drawn on its own canvas, each of its pixels
 // gets an arrival time = the shortest distance to it ALONG the drawn threads,
 // starting from the centre (a flood fill through the thread pixels). Pixels
@@ -4329,9 +4343,9 @@ function enqueue(op) {
 
 const STITCH_RULES = {
   on: true,            // false = motifs appear at once, as before
-  pxPerSecond: 110,    // how fast a thread runs along its path (on screen)
-  msMin: 1800,         // never quicker than this ...
-  msMax: 3600,         // ... or slower than this
+  pxPerSecond: 420,    // how fast a thread runs along its path (on screen)
+  msMin: 450,          // never quicker than this ...
+  msMax: 1700,         // ... or slower than this (long wandering threads)
   jump: 1.8,           // a gap in the threads costs this many times its width
   needles: 4,          // bright needle points shown at the running ends
   maxActive: 6         // with more motifs at once, the oldest is finished off
@@ -4339,20 +4353,53 @@ const STITCH_RULES = {
 let stitchAnims = [];
 let captureStitch = null;
 
+// A motif being sewn keeps its own three layers (under, thread, over), cut to
+// a box around the motif and its wandering threads, so everything lands in
+// the right layer when it is fixed into the lace.
 function startStitch(patch) {
   if (!STITCH_RULES.on) return null;
   while (stitchAnims.length >= STITCH_RULES.maxActive) commitStitch(stitchAnims[0]);
-  const c = document.createElement("canvas");
-  c.width = CANVAS_W;
-  c.height = CANVAS_H;
+  const r = patch.rMax + LACE_RULES.gap + 8;
   const a = {
-    canvas: c, ctx: c.getContext("2d"),
-    cx: patch.cx, cy: patch.cy, r: patch.rMax + LACE_RULES.gap + 8,
-    queued: 0, done: 0, finished: false, pid: patch.id,
+    cx: patch.cx, cy: patch.cy,
+    box: { x0: patch.cx - r, y0: patch.cy - r, x1: patch.cx + r, y1: patch.cy + r },
+    layers: null, queued: 0, done: 0, finished: false, pid: patch.id,
     map: null, start: null
   };
   stitchAnims.push(a);
   return a;
+}
+
+// Widen the box so threads leaving the motif (wanderers, rungs) fit in it.
+function stitchGrow(a, strands) {
+  if (!a) return;
+  const m = 14;
+  for (const st of strands) {
+    for (const q of st.pts) {
+      if (q.x - m < a.box.x0) a.box.x0 = q.x - m;
+      if (q.y - m < a.box.y0) a.box.y0 = q.y - m;
+      if (q.x + m > a.box.x1) a.box.x1 = q.x + m;
+      if (q.y + m > a.box.y1) a.box.y1 = q.y + m;
+    }
+  }
+}
+
+function stitchLayers(a) {
+  const x0 = Math.max(0, Math.floor(a.box.x0));
+  const y0 = Math.max(0, Math.floor(a.box.y0));
+  const x1 = Math.min(CANVAS_W, Math.ceil(a.box.x1));
+  const y1 = Math.min(CANVAS_H, Math.ceil(a.box.y1));
+  const w = Math.max(1, x1 - x0);
+  const h = Math.max(1, y1 - y0);
+  const make = () => {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext("2d");
+    ctx.translate(-x0, -y0);
+    return { canvas: c, ctx: ctx };
+  };
+  a.layers = { x0, y0, w, h, list: [make(), make(), make()] };   // under, thread, over
 }
 
 function stitchWrap(a, op) {
@@ -4361,8 +4408,12 @@ function stitchWrap(a, op) {
     if (a.finished) {
       op();                       // already fixed into the lace: draw straight in
     } else {
+      if (!a.layers) stitchLayers(a);
+      const L = a.layers.list;
       const keep = [underCtx, threadCtx, overCtx];
-      underCtx = threadCtx = overCtx = a.ctx;
+      underCtx = L[0].ctx;
+      threadCtx = L[1].ctx;
+      overCtx = L[2].ctx;
       try {
         op();
       } finally {
@@ -4375,63 +4426,65 @@ function stitchWrap(a, op) {
   };
 }
 
+function freeStitch(a) {
+  if (a.layers) for (const l of a.layers.list) l.canvas.width = 1;
+  if (a.map) for (const v of a.map.views) v.canvas.width = 1;
+  a.layers = null;
+  a.map = null;
+}
+
 function commitStitch(a) {
   if (a.finished) return;
   a.finished = true;
-  threadCtx.drawImage(a.canvas, 0, 0);
-  a.canvas.width = 1;             // free the memory
-  if (a.view) a.view.width = 1;
+  if (a.layers) {
+    const L = a.layers;
+    underCtx.drawImage(L.list[0].canvas, L.x0, L.y0);
+    threadCtx.drawImage(L.list[1].canvas, L.x0, L.y0);
+    overCtx.drawImage(L.list[2].canvas, L.x0, L.y0);
+  }
+  freeStitch(a);
   stitchAnims = stitchAnims.filter(q => q !== a);
 }
 
-// Arrival time of every drawn pixel of a motif: a flood fill through the
-// thread pixels from the centre (bucket queue, 8 neighbours). Every pixel
-// also gets a fallback start based on how far it is from the centre, so
-// parts that do not touch the centre still begin in a sensible order.
+// Arrival time of every drawn pixel (all three layers together): a flood fill
+// through the thread pixels from the centre (bucket queue, 8 neighbours, in
+// half-pixel steps). Every pixel also gets a fallback start from its distance
+// to the centre, so parts not touching the centre still begin in order.
 function stitchMap(a) {
-  const x0 = Math.max(0, Math.floor(a.cx - a.r));
-  const y0 = Math.max(0, Math.floor(a.cy - a.r));
-  const x1 = Math.min(CANVAS_W, Math.ceil(a.cx + a.r));
-  const y1 = Math.min(CANVAS_H, Math.ceil(a.cy + a.r));
-  const w = x1 - x0;
-  const h = y1 - y0;
-  if (w <= 0 || h <= 0) return null;
-  const img = a.ctx.getImageData(x0, y0, w, h);
-  const px = img.data;
+  const L = a.layers;
+  const w = L.w;
+  const h = L.h;
   const N = w * h;
-  const BIG = 1e9;
-  const dist = new Int32Array(N).fill(BIG);
+  const src = L.list.map(l => l.ctx.getImageData(0, 0, w, h).data);
   const ink = new Uint8Array(N);
-  let maxD = 0;
   let inked = 0;
-  for (let i = 0; i < N; i++) if (px[i * 4 + 3] > 12) {
-    ink[i] = 1;
-    inked++;
+  for (let i = 0, j = 3; i < N; i++, j += 4) {
+    if (src[0][j] > 12 || src[1][j] > 12 || src[2][j] > 12) {
+      ink[i] = 1;
+      inked++;
+    }
   }
   if (!inked) return null;
-  // fallback starts: distance from the centre x jump cost (half-pixel units)
-  const buckets = new Map();
+  const BIG = 0x3fffffff;
+  const dist = new Int32Array(N).fill(BIG);
+  const buckets = [];
+  let maxD = 0;
   const push = (i, d) => {
     if (d >= dist[i]) return;
     dist[i] = d;
-    let b = buckets.get(d);
-    if (!b) buckets.set(d, (b = []));
-    b.push(i);
+    (buckets[d] || (buckets[d] = [])).push(i);
     if (d > maxD) maxD = d;
   };
+  const ccx = a.cx - L.x0;
+  const ccy = a.cy - L.y0;
+  const jump2 = STITCH_RULES.jump * 2;
   for (let i = 0; i < N; i++) if (ink[i]) {
-    const x = (i % w) + x0 - a.cx;
-    const y = Math.floor(i / w) + y0 - a.cy;
-    push(i, Math.round(Math.hypot(x, y) * STITCH_RULES.jump * 2));   // half-pixels
+    push(i, Math.round(Math.hypot((i % w) - ccx, Math.floor(i / w) - ccy) * jump2));
   }
-  // flood along the threads
   const off = [-1, 1, -w, w, -w - 1, -w + 1, w - 1, w + 1];
-  const cost = [2, 2, 2, 2, 3, 3, 3, 3];   // in half-pixels, diagonal ~1.4
-  // process buckets in order (keys added while running are merged in)
-  let d = 0;
-  const top = () => maxD;
-  for (d = 0; d <= top(); d++) {
-    const b = buckets.get(d);
+  const cost = [2, 2, 2, 2, 3, 3, 3, 3];
+  for (let d = 0; d <= maxD; d++) {
+    const b = buckets[d];
     if (!b) continue;
     for (let k = 0; k < b.length; k++) {
       const i = b[k];
@@ -4439,36 +4492,34 @@ function stitchMap(a) {
       const x = i % w;
       for (let q = 0; q < 8; q++) {
         const j = i + off[q];
-        if (j < 0 || j >= N) continue;
+        if (j < 0 || j >= N || !ink[j]) continue;
         const xj = j % w;
-        if (Math.abs(xj - x) > 1 || !ink[j]) continue;
+        if (xj - x > 1 || x - xj > 1) continue;
         push(j, d + cost[q]);
       }
     }
-    buckets.delete(d);
+    buckets[d] = null;
   }
-  // order the pixels by arrival (counting sort)
   let realMax = 0;
   for (let i = 0; i < N; i++) if (ink[i] && dist[i] > realMax) realMax = dist[i];
-  const count = new Int32Array(realMax + 2);
-  for (let i = 0; i < N; i++) if (ink[i]) count[dist[i] + 1]++;
-  for (let k = 1; k < count.length; k++) count[k] += count[k - 1];
+  // pixels in order of arrival (counting sort)
+  const pos = new Int32Array(realMax + 2);
+  for (let i = 0; i < N; i++) if (ink[i]) pos[dist[i] + 1]++;
+  for (let k = 1; k < pos.length; k++) pos[k] += pos[k - 1];
   const order = new Int32Array(inked);
-  const pos = count.slice();
   for (let i = 0; i < N; i++) if (ink[i]) order[pos[dist[i]]++] = i;
-  // the picture to reveal into
-  const view = document.createElement("canvas");
-  view.width = w;
-  view.height = h;
-  const vctx = view.getContext("2d");
-  const out = vctx.createImageData(w, h);
-  return { x0, y0, w, h, src: px, dist, order, maxD: realMax, shown: 0, view, vctx, out };
+  const views = [0, 1, 2].map(() => {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext("2d");
+    return { canvas: c, ctx: ctx, out: ctx.createImageData(w, h) };
+  });
+  return { src, dist, order, maxD: realMax, shown: 0, views, fresh: [], p: 0 };
 }
 
-// Draw every motif still being sewn, up to the threads that have arrived.
-function drawStitching() {
-  if (!stitchAnims.length) return;
-  const ctx = drawingContext;
+// Move every motif being sewn forward (once per frame).
+function stepStitching() {
   const now = millis();
   for (const a of stitchAnims.slice()) {
     if (a.queued === 0) {
@@ -4477,53 +4528,65 @@ function drawStitching() {
     }
     if (a.done < a.queued) continue;            // still being drawn off screen
     if (!a.map) {
-      a.map = stitchMap(a);
+      a.map = a.layers ? stitchMap(a) : null;
       if (!a.map) {
         commitStitch(a);
         continue;
       }
-      a.view = a.map.view;
-      // half-pixel units -> on-screen pixels per second
       const lengthPx = a.map.maxD / 2 / UI_SCALE;
       a.ms = clampv(1000 * lengthPx / STITCH_RULES.pxPerSecond, STITCH_RULES.msMin, STITCH_RULES.msMax);
       a.start = now;
     }
     const m = a.map;
-    const p = clamp01((now - a.start) / a.ms);
-    const reach = p * m.maxD;
-    // reveal the newly arrived pixels
-    const out = m.out.data;
-    const src = m.src;
+    m.p = clamp01((now - a.start) / a.ms);
+    const reach = m.p * m.maxD;
     let k = m.shown;
     while (k < m.order.length && m.dist[m.order[k]] <= reach) {
       const i = m.order[k] * 4;
-      out[i] = src[i];
-      out[i + 1] = src[i + 1];
-      out[i + 2] = src[i + 2];
-      out[i + 3] = src[i + 3];
+      for (let l = 0; l < 3; l++) {
+        const s = m.src[l];
+        if (s[i + 3] === 0) continue;
+        const o = m.views[l].out.data;
+        o[i] = s[i];
+        o[i + 1] = s[i + 1];
+        o[i + 2] = s[i + 2];
+        o[i + 3] = s[i + 3];
+      }
       k++;
     }
-    const fresh = m.order.slice(Math.max(m.shown, k - 400), k);
-    m.shown = k;
-    m.vctx.putImageData(m.out, 0, 0);
-    ctx.drawImage(m.view, m.x0, m.y0);
-
-    // needle points at the running ends (the newest pixels, spread apart)
-    if (p < 1 && fresh.length) {
-      ctx.save();
-      ctx.fillStyle = "rgba(255,255,255,0.95)";
-      const step = Math.max(1, Math.floor(fresh.length / STITCH_RULES.needles));
-      for (let q = fresh.length - 1; q >= 0; q -= step) {
-        const i = fresh[q];
-        const x = m.x0 + (i % m.w);
-        const y = m.y0 + Math.floor(i / m.w);
-        ctx.beginPath();
-        ctx.arc(x, y, 1.6 * UI_SCALE, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
+    if (k > m.shown) {
+      m.fresh = m.order.slice(Math.max(m.shown, k - 400), k);
+      for (const v of m.views) v.ctx.putImageData(v.out, 0, 0);
     }
-    if (p >= 1) commitStitch(a);
+    m.shown = k;
+  }
+}
+
+// Draw the sewn part of each motif into one layer of the stack:
+// 0 = under the lace, 1 = with the threads, 2 = over (plus needle points).
+function drawStitching(layer) {
+  if (layer === 0) stepStitching();
+  if (!stitchAnims.length) return;
+  const ctx = drawingContext;
+  for (const a of stitchAnims.slice()) {
+    const m = a.map;
+    if (!m) continue;
+    ctx.drawImage(m.views[layer].canvas, a.layers.x0, a.layers.y0);
+    if (layer === 2) {
+      if (m.p < 1 && m.fresh.length) {
+        ctx.save();
+        ctx.fillStyle = "rgba(255,255,255,0.95)";
+        const stepN = Math.max(1, Math.floor(m.fresh.length / STITCH_RULES.needles));
+        for (let q = m.fresh.length - 1; q >= 0; q -= stepN) {
+          const i = m.fresh[q];
+          ctx.beginPath();
+          ctx.arc(a.layers.x0 + (i % a.layers.w), a.layers.y0 + Math.floor(i / a.layers.w), 1.6 * UI_SCALE, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      if (m.p >= 1) commitStitch(a);
+    }
   }
 }
 
@@ -5222,7 +5285,7 @@ function addHistoryCard(c) {
 // ---------------------------------------------------------------------------
 
 function resetLaceState() {
-  for (const a of stitchAnims) a.canvas.width = 1;
+  for (const a of stitchAnims) freeStitch(a);
   stitchAnims = [];
   captureStitch = null;
   patches = [];

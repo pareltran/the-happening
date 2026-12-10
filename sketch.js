@@ -4343,9 +4343,9 @@ function enqueue(op) {
 
 const STITCH_RULES = {
   on: true,            // false = motifs appear at once, as before
-  pxPerSecond: 420,    // how fast a thread runs along its path (on screen)
-  msMin: 450,          // never quicker than this ...
-  msMax: 1700,         // ... or slower than this (long wandering threads)
+  pxPerSecond: 630,    // how fast a thread runs along its path (on screen)
+  msMin: 300,          // never quicker than this ...
+  msMax: 1130,         // ... or slower than this (long wandering threads)
   jump: 1.8,           // a gap in the threads costs this many times its width
   needles: 4,          // bright needle points shown at the running ends
   maxActive: 6         // with more motifs at once, the oldest is finished off
